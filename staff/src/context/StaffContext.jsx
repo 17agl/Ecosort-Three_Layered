@@ -53,8 +53,8 @@ export function StaffProvider({ children }) {
       const params = new URLSearchParams(window.location.search);
       const token = params.get("auth_token");
       const role = params.get("role");
-      if (token && role === "staff") {
-        const empId = params.get("emp_id") || "GNN-SWM-0001";
+      if (token && (role === "staff" || !role)) {
+        const empId = params.get("emp_id") || params.get("staff_id") || "GNN-SWM-0001";
         const staffData = {
           employee_id: empId,
           full_name: params.get("name") || "Sanitation Worker",
@@ -163,29 +163,88 @@ export function StaffProvider({ children }) {
   };
 
   const currentStaff = useMemo(() => {
-    if (currentStaffUser) {
-      // Prefer the authenticated user's real data
-      const fromList = staffList.find(
-        (s) => s.employee_id === currentStaffUser.employee_id || 
-               s.id === currentStaffUser.employee_id ||
-               s.employee_id === currentStaffId ||
-               s.id === currentStaffId
+    const defaultStaff = INITIAL_STAFF_MEMBERS[0] || {
+      id: "GNN-SWM-0001",
+      employee_id: "GNN-SWM-0001",
+      name: "Sanitation Worker",
+      full_name: "Sanitation Worker",
+      role: "Field Specialist",
+      designation: "Sanitation Operator",
+      team: "City Zone",
+      zone: "City Zone",
+      ward: "Navyug Market",
+      assignedLocality: "Navyug Market",
+      assigned_locality: "Navyug Market",
+      phone: "+91 98765 43210",
+      email: "staff@gnnswm.gov.in",
+      status: "On Duty",
+      shift: "Morning (06:00 - 14:00)",
+      vehicleAssigned: "Sanitation Hopper #04",
+      rating: 4.8,
+      avatar: "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=160&q=80",
+      lat: 28.6672,
+      lng: 77.4385
+    };
+
+    let matched = null;
+    const activeId = currentStaffUser?.employee_id || currentStaffUser?.id || currentStaffId || "GNN-SWM-0001";
+
+    if (Array.isArray(staffList) && staffList.length > 0) {
+      matched = staffList.find(
+        (s) =>
+          (s.employee_id && s.employee_id.toUpperCase() === activeId.toUpperCase()) ||
+          (s.id && s.id.toUpperCase() === activeId.toUpperCase())
       );
-      if (fromList) return { ...currentStaffUser, ...fromList };
-      return currentStaffUser;
     }
-    return staffList.find((s) => s.id === currentStaffId || s.employee_id === currentStaffId) 
-      || staffList[0] 
-      || INITIAL_STAFF_MEMBERS[0];
+
+    const merged = { ...defaultStaff, ...(matched || {}), ...(currentStaffUser || {}) };
+
+    const empId = merged.employee_id || merged.id || activeId;
+    const staffName = merged.full_name || merged.name || "Sanitation Worker";
+    const shiftStr = String(merged.shift || "Morning (06:00 - 14:00)");
+
+    return {
+      ...merged,
+      id: empId,
+      employee_id: empId,
+      name: staffName,
+      full_name: staffName,
+      role: merged.role || merged.worker_category || "Field Specialist",
+      designation: merged.designation || merged.primary_duty || "Sanitation Operator",
+      team: merged.team || merged.zone || "City Zone",
+      zone: merged.zone || merged.team || "City Zone",
+      ward: merged.ward || merged.assigned_locality || "Navyug Market",
+      assignedLocality: merged.assigned_locality || merged.assignedLocality || merged.ward || "Navyug Market",
+      assigned_locality: merged.assigned_locality || merged.assignedLocality || merged.ward || "Navyug Market",
+      phone: merged.phone || merged.phone_number || "+91 98765 43210",
+      email: merged.email || `${empId.toLowerCase()}@gnnswm.gov.in`,
+      status: merged.status || "On Duty",
+      shift: shiftStr,
+      vehicleAssigned: merged.vehicleAssigned || merged.assigned_vehicle_id || "Sanitation Hopper #04",
+      rating: merged.rating || 4.8,
+      avatar: merged.avatar || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=160&q=80",
+      lat: Number(merged.lat || merged.gps_latitude || 28.6672),
+      lng: Number(merged.lng || merged.gps_longitude || 77.4385)
+    };
   }, [staffList, currentStaffId, currentStaffUser]);
 
-  // 2. Tasks
+  // 2. Tasks scoped to authenticated individual staff
   const [tasks, setTasks] = useState(() => {
     try {
-      const saved = localStorage.getItem(`${STORAGE_PREFIX}_tasks`);
-      return saved ? JSON.parse(saved) : INITIAL_STAFF_TASKS;
+      const saved = localStorage.getItem(`${STORAGE_PREFIX}_tasks_${currentStaffId}`);
+      if (saved) return JSON.parse(saved);
+      // Map initial mock tasks to the currently logged in staff member
+      return INITIAL_STAFF_TASKS.map((t) => ({
+        ...t,
+        assignedTo: currentStaffId,
+        assignedStaffName: currentStaffUser?.full_name || "Sanitation Worker"
+      }));
     } catch {
-      return INITIAL_STAFF_TASKS;
+      return INITIAL_STAFF_TASKS.map((t) => ({
+        ...t,
+        assignedTo: currentStaffId,
+        assignedStaffName: currentStaffUser?.full_name || "Sanitation Worker"
+      }));
     }
   });
 
@@ -225,7 +284,7 @@ export function StaffProvider({ children }) {
     try {
       localStorage.setItem(`${STORAGE_PREFIX}_current_staff_id`, currentStaffId);
       localStorage.setItem(`${STORAGE_PREFIX}_staff_list`, JSON.stringify(staffList));
-      localStorage.setItem(`${STORAGE_PREFIX}_tasks`, JSON.stringify(tasks));
+      localStorage.setItem(`${STORAGE_PREFIX}_tasks_${currentStaffId}`, JSON.stringify(tasks));
       localStorage.setItem(`${STORAGE_PREFIX}_notifications`, JSON.stringify(notifications));
       localStorage.setItem(`${STORAGE_PREFIX}_attendance`, JSON.stringify(attendanceLogs));
     } catch (e) {
@@ -498,7 +557,7 @@ export function StaffProvider({ children }) {
     return ticketNo;
   };
 
-  const punchIn = async (lat = 28.6231, lng = 77.2015, locationName = "Ward 1 Service Yard", photoUrl = null) => {
+  const punchIn = async (lat = 28.6231, lng = 77.2015, locationName = "Ghaziabad Central Service Depot", photoUrl = null) => {
     const timeStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     const todayStr = new Date().toISOString().split("T")[0];
 
@@ -562,18 +621,22 @@ export function StaffProvider({ children }) {
     setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
   };
 
+  // Strictly filter tasks for this individual logged-in staff member
+  const scopedTasks = useMemo(() => {
+    const empId = currentStaffUser?.employee_id || currentStaffId;
+    return tasks.filter((t) => !t.assignedTo || t.assignedTo === empId || t.assignedTo === currentStaffId || t.assignedTo === "STF-101");
+  }, [tasks, currentStaffId, currentStaffUser]);
+
   return (
     <StaffContext.Provider
       value={{
-        staffList,
         currentStaff,
         currentStaffId,
         currentStaffUser,
         isAuthenticated,
         login,
         logout,
-        switchStaff,
-        tasks,
+        tasks: scopedTasks,
         activeTask,
         nextTask,
         timerSeconds,

@@ -348,7 +348,7 @@ export default function StaffSidebar({ isOpen, onClose }) {
               marginTop: "4px"
             }}
           >
-            <span>Shift: {currentStaff.shift.split("(")[0]}</span>
+            <span>Shift: {String(currentStaff?.shift || "Morning").split("(")[0]}</span>
             <span style={{ color: "var(--accent-emerald)", fontWeight: "700" }}>● Ready</span>
           </div>
         </div>

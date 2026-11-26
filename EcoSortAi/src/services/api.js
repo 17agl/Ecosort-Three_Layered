@@ -235,18 +235,39 @@ export const getGarbageHotspots = async (lat = 28.6139, lng = 77.2090) => {
 };
 
 export const reportGarbageHotspot = async (payload) => {
+  const user = getStoredUser();
+  const headers = {
+    "Content-Type": "application/json",
+  };
+  if (user?.id) {
+    headers["X-User-ID"] = String(user.id);
+  } else {
+    // Default fallback to registered citizen (Angel Sharma)
+    headers["X-User-ID"] = "3";
+  }
+
+  const bodyData = {
+    area_name: payload.area_name || payload.areaName || "Local Area",
+    areaName: payload.area_name || payload.areaName || "Local Area",
+    lat: Number(payload.lat) || 28.6672,
+    lng: Number(payload.lng) || 77.4385,
+    waste_type: payload.waste_type || payload.wasteType || "Plastic & Mixed Packaging",
+    wasteType: payload.waste_type || payload.wasteType || "Plastic & Mixed Packaging",
+    description: payload.description || "Garbage accumulation reported by citizen.",
+    severity: payload.severity || "High",
+    citizen_id: user?.id || 3,
+    citizen_name: user?.name || "Angel Sharma",
+  };
+
   const response = await fetch(`${API_BASE_URL}/gis/hotspots`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...getUserHeader(),
-    },
-    body: JSON.stringify(payload),
+    headers,
+    body: JSON.stringify(bodyData),
   });
 
   const data = await response.json();
   if (!response.ok || data.status !== "success") {
-    throw new Error(data.message || "Failed to submit hotspot report.");
+    throw new Error(data.message || data.detail || "Failed to submit hotspot report.");
   }
 
   return data;

@@ -362,13 +362,13 @@ async def unified_login(request: Request):
         target_origin = "http://localhost:5175"
         emp_id = profile.get("staff_id") or profile.get("employee_id") or login_id
         safe_name = urllib.parse.quote(user["name"] or "Staff Member")
-        redirect_url = f"http://localhost:5175/login?auth_token={session_token}&role=staff&emp_id={emp_id}&name={safe_name}"
+        redirect_url = f"http://localhost:5175/?auth_token={session_token}&role=staff&emp_id={emp_id}&name={safe_name}"
     elif role == "municipal_admin":
         target_port = 5174
         target_origin = "http://localhost:5174"
         mun_id = profile.get("municipal_id") or "ECO-MUN-0001"
         safe_name = urllib.parse.quote(user["name"] or "Admin")
-        redirect_url = f"http://localhost:5174/login?auth_token={session_token}&role=municipal_admin&municipal_id={mun_id}&name={safe_name}"
+        redirect_url = f"http://localhost:5174/?auth_token={session_token}&role=municipal_admin&municipal_id={mun_id}&name={safe_name}"
 
     # Log login activity
     try:
@@ -1060,6 +1060,8 @@ class HotspotReportReq(BaseModel):
     wasteType: Optional[str] = None
     description: Optional[str] = "Citizen hotspot report"
     severity: Optional[str] = "High"
+    citizen_id: Optional[int] = None
+    citizen_name: Optional[str] = None
 
 @app.get("/gis/hotspots")
 def get_gis_hotspots():
@@ -1068,11 +1070,26 @@ def get_gis_hotspots():
 
 @app.post("/gis/hotspots")
 def report_gis_hotspot(body: HotspotReportReq, x_user_id: Optional[str] = Header(None, alias="X-User-ID")):
-    uid = int(x_user_id) if x_user_id and x_user_id.isdigit() else 1
+    uid = body.citizen_id or (int(x_user_id) if x_user_id and x_user_id.isdigit() else 3)
     area = body.area_name or body.areaName or "Reported Locality"
     wtype = body.waste_type or body.wasteType or "Plastic & Mixed Packaging"
-    lat_val = body.lat or 28.6672
-    lng_val = body.lng or 77.4385
+    lat_val = float(body.lat) if body.lat else 28.6672
+    lng_val = float(body.lng) if body.lng else 77.4385
+
+    cname = body.citizen_name
+    if not cname:
+        try:
+            conn = get_connection()
+            c = conn.cursor()
+            c.execute("SELECT name FROM users WHERE id = ?", (uid,))
+            r = c.fetchone()
+            conn.close()
+            if r:
+                cname = dict(r).get("name")
+        except Exception:
+            pass
+    if not cname:
+        cname = "Angel Sharma"
 
     # 1. Create real complaint in database
     cid, row_id, created_at = create_complaint(
@@ -1084,7 +1101,8 @@ def report_gis_hotspot(body: HotspotReportReq, x_user_id: Optional[str] = Header
         description=body.description or f"Hotspot report plotted on GIS map for {area}.",
         severity=body.severity or "High",
         lat=lat_val,
-        lng=lng_val
+        lng=lng_val,
+        citizen_name=cname
     )
 
     # 2. Add to in-memory hotspots

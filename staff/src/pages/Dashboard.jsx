@@ -47,7 +47,7 @@ export default function Dashboard() {
   };
 
   const pendingAndAssigned = tasks.filter(
-    (t) => (t.assignedTo === currentStaff.id || !t.assignedTo) && (t.status === "Assigned" || t.status === "Pending")
+    (t) => (t.assignedTo === (currentStaff?.id || currentStaff?.employee_id) || !t.assignedTo) && (t.status === "Assigned" || t.status === "Pending")
   );
 
   return (
@@ -102,7 +102,7 @@ export default function Dashboard() {
               📍 Local Area: {currentStaff.assigned_locality || currentStaff.assignedLocality || currentStaff.ward || "Local Area"} • {currentStaff.role}
             </p>
             <p style={{ fontSize: "11px", opacity: 0.85, marginTop: "2px" }}>
-              🚛 {currentStaff.vehicleAssigned} • Shift: {currentStaff.shift.split("(")[0]}
+              🚛 {currentStaff?.vehicleAssigned || "Sanitation Hopper #04"} • Shift: {String(currentStaff?.shift || "Morning").split("(")[0]}
             </p>
           </div>
         </div>

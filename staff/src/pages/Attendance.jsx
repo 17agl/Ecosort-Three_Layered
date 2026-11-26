@@ -27,7 +27,7 @@ export default function Attendance() {
   const [punchMessage, setPunchMessage] = useState("");
 
   const handlePunchIn = async () => {
-    await punchIn(28.6231, 77.2015, "Ward 1 Central Service Yard", selfiePhoto);
+    await punchIn(28.6231, 77.2015, "Central Zone Service Yard", selfiePhoto);
     setPunchMessage("Punch-In verified via GPS! Shift started.");
     setTimeout(() => setPunchMessage(""), 4000);
   };
@@ -46,7 +46,7 @@ export default function Attendance() {
           Shift & Attendance Hub
         </h1>
         <p style={{ fontSize: "13px", color: "var(--text-secondary)" }}>
-          GPS-verified biometric and location punch records for {currentStaff.ward}
+          GPS-verified biometric and location punch records for {currentStaff.assigned_locality || currentStaff.assignedLocality || "Assigned Sector"}
         </p>
       </div>
 
@@ -84,7 +84,7 @@ export default function Attendance() {
               {currentStaff.shift}
             </h2>
             <p style={{ fontSize: "13px", opacity: 0.9, marginTop: "4px" }}>
-              📍 Reporting Depot: Ward 1 Central Service Yard
+              📍 Reporting Depot: {currentStaff.assigned_locality || "Central Zone Depot"}
             </p>
             <p style={{ fontSize: "12px", opacity: 0.8, marginTop: "2px" }}>
               🚛 Vehicle: {currentStaff.vehicleAssigned}
@@ -278,7 +278,7 @@ export default function Attendance() {
                     fontSize: "12px"
                   }}
                 >
-                  {log.date.split("-")[2]}
+                  {(log.date ? String(log.date).split("-")[2] : "") || "01"}
                 </div>
 
                 <div>
@@ -301,7 +301,7 @@ export default function Attendance() {
                     </span>
                   </div>
                   <p style={{ fontSize: "11px", color: "var(--text-muted)", marginTop: "2px" }}>
-                    📍 {log.punchInLocation || "Ward 1 Service Yard"}
+                    📍 {log.punchInLocation || currentStaff.assigned_locality || "Zone Operations Center"}
                   </p>
                 </div>
               </div>

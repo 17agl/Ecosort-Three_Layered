@@ -95,6 +95,26 @@ export default function GpsNavigation() {
     }
   };
 
+  const [leafletLoaded, setLeafletLoaded] = useState(() => Boolean(window.L));
+
+  // Dynamically load Leaflet if not already loaded from CDN
+  useEffect(() => {
+    if (window.L) {
+      setLeafletLoaded(true);
+      return;
+    }
+    const script = document.createElement("script");
+    script.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
+    script.async = true;
+    script.onload = () => setLeafletLoaded(true);
+    document.head.appendChild(script);
+
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
+    document.head.appendChild(link);
+  }, []);
+
   // Initialize and update Leaflet Map
   useEffect(() => {
     if (!mapContainerRef.current) return;
@@ -385,6 +405,49 @@ export default function GpsNavigation() {
           ref={mapContainerRef}
           style={{ width: "100%", height: "100%", zIndex: 1 }}
         />
+
+        {/* Fallback Vector Compass Map if Leaflet is loading */}
+        {!leafletLoaded && (
+          <div
+            style={{
+              position: "absolute",
+              inset: 0,
+              backgroundColor: "#f1f8f3",
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              justifyContent: "center",
+              zIndex: 2,
+              backgroundImage: "radial-gradient(#c8e6c9 1px, transparent 1px)",
+              backgroundSize: "24px 24px"
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: "40px", marginBottom: "16px" }}>
+              <div style={{ textAlign: "center" }}>
+                <div style={{ fontSize: "36px", animation: "bounce 2s infinite" }}>👷</div>
+                <div style={{ fontSize: "11px", fontWeight: "700", color: "#1b5e20", marginTop: "4px" }}>My GPS Location</div>
+                <div style={{ fontSize: "10px", color: "#4a6356" }}>{staffCoords.lat.toFixed(4)}, {staffCoords.lng.toFixed(4)}</div>
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "4px" }}>
+                <div style={{ fontSize: "12px", fontWeight: "800", color: "#16a34a" }}>{distanceKm} km</div>
+                <div style={{ width: "120px", height: "4px", backgroundColor: "#16a34a", borderRadius: "2px", position: "relative" }}>
+                  <div style={{ position: "absolute", top: "-4px", left: "45%", width: "12px", height: "12px", borderRadius: "50%", backgroundColor: "#15803d" }} />
+                </div>
+                <div style={{ fontSize: "10px", color: "#5a7567" }}>~{etaMins} mins ETA</div>
+              </div>
+
+              <div style={{ textAlign: "center" }}>
+                <div style={{ fontSize: "36px" }}>🚨</div>
+                <div style={{ fontSize: "11px", fontWeight: "700", color: "#dc2626", marginTop: "4px" }}>Target Hotspot</div>
+                <div style={{ fontSize: "10px", color: "#4a6356" }}>{targetTask?.areaName || "Locality"}</div>
+              </div>
+            </div>
+            <p style={{ fontSize: "12px", color: "#1b5e20", fontWeight: "600" }}>
+              Connecting to live municipal telemetry stream...
+            </p>
+          </div>
+        )}
 
         {/* Floating Telemetry & Sensor Pill */}
         <div

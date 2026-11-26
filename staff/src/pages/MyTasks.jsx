@@ -81,7 +81,7 @@ export default function MyTasks() {
             My Assigned Tasks
           </h1>
           <p style={{ fontSize: "13px", color: "var(--text-secondary)" }}>
-            Assigned complaints & cleanup work orders in {currentStaff.ward}
+            Assigned complaints & cleanup work orders in {currentStaff.assigned_locality || currentStaff.assignedLocality || "Assigned Locality"}
           </p>
         </div>
 

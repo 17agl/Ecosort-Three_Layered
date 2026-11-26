@@ -55,6 +55,7 @@ export default function CleaningProof() {
   const [afterImage, setAfterImage] = useState(task?.afterImage || AFTER_SAMPLES[0].url);
   const [cleaningNotes, setCleaningNotes] = useState(task?.cleaningNotes || "Site completely swept, loaded into compactor truck, and sanitized.");
   const [isSaved, setIsSaved] = useState(false);
+  const [validationError, setValidationError] = useState("");
 
   if (!task) {
     return (
@@ -68,6 +69,16 @@ export default function CleaningProof() {
   }
 
   const handleSaveAndProceed = async () => {
+    if (!beforeImage) {
+      setValidationError("⚠️ Please capture or select a BEFORE CLEANING photo.");
+      return;
+    }
+    if (!afterImage) {
+      setValidationError("⚠️ Please capture or select an AFTER CLEANING photo.");
+      return;
+    }
+
+    setValidationError("");
     await submitProof(task.id, beforeImage, afterImage, cleaningNotes);
     setIsSaved(true);
     setTimeout(() => {
@@ -119,6 +130,22 @@ export default function CleaningProof() {
           📍 {task.areaName}
         </span>
       </div>
+
+      {validationError && (
+        <div
+          style={{
+            padding: "12px 16px",
+            borderRadius: "10px",
+            backgroundColor: "#fee2e2",
+            border: "1px solid #ef4444",
+            color: "#991b1b",
+            fontSize: "13px",
+            fontWeight: "700"
+          }}
+        >
+          {validationError}
+        </div>
+      )}
 
       {/* Side-by-Side / Two Columns Before & After Uploads */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "16px" }}>

@@ -87,7 +87,7 @@ export default function Profile() {
             {currentStaff.role} • {currentStaff.designation}
           </p>
           <p style={{ fontSize: "12px", color: "var(--primary)", fontWeight: "700", marginTop: "2px" }}>
-            🛡️ {currentStaff.team} • {currentStaff.ward}
+            🛡️ {currentStaff.team} • {currentStaff.assigned_locality || currentStaff.assignedLocality || "Ghaziabad Zone"}
           </p>
         </div>
 
@@ -138,8 +138,8 @@ export default function Profile() {
             <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
               <Shield size={16} color="var(--primary)" />
               <div>
-                <p style={{ fontSize: "11px", color: "var(--text-muted)" }}>Assigned Ward Jurisdiction</p>
-                <p style={{ fontWeight: "600", color: "var(--text-main)" }}>{currentStaff.ward}</p>
+                <p style={{ fontSize: "11px", color: "var(--text-muted)" }}>Assigned Locality Jurisdiction</p>
+                <p style={{ fontWeight: "600", color: "var(--text-main)" }}>{currentStaff.assigned_locality || currentStaff.assignedLocality || "Ghaziabad Zone"}</p>
               </div>
             </div>
 

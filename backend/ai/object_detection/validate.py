@@ -149,6 +149,8 @@ def main():
             "food_container",
             "battery",
             "electronics",
+            "organic_waste",
+            "hazardous_waste",
         ]
 
         if hasattr(metrics.box, "maps") and metrics.box.maps is not None:

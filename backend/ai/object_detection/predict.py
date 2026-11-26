@@ -1,337 +1,146 @@
 """
-EcoSort AI - YOLO Inference Module (v2 — Multi-Object, Low-Light, Black-Object)
-=================================================================================
-Runs inference on a single waste image using:
-1. Trained custom YOLO model (models/object_detection/best.pt) if present.
-2. COCO model (yolo11n.pt) + Visual Feature Analysis as fallback.
+EcoSort AI - Hybrid Two-Stage Waste Detection & Material Classification (v4)
+============================================================================
+Combines:
+  1. Custom-trained 9-class YOLOv11n Waste Detector (models/object_detection/best.pt)
+  2. Dedicated 9-class MobileNetV3-Large Material Classifier (models/material_classifier/best_material.pt)
+     trained on TrashNet + Keremberke + TACO + Omasteam + GIZ E-Waste
+  3. Auxiliary COCO YOLOv11n detector for everyday consumer electronics/utensils/food
+     (with bottle/cup/bowl boxes refined by the Material Classifier so glass vs plastic
+     vs metal is classified accurately!)
 
-Improvements in v2:
-  - Real confidence displayed (no artificial inflation)
-  - 80+ COCO→waste mappings (bottles, bags, tyres, furniture, cables…)
-  - Black-object HSV analysis (dark objects now classified correctly)
-  - Low-light CLAHE-style preprocessing (3-step adaptive brightening)
-  - Per-object NMS deduplication to avoid duplicate bbox on same item
-  - organic_waste + hazardous_waste classes added
+Every confidence score comes directly from the trained models (no fake inflation).
 """
 
+import sys
 from pathlib import Path
-from PIL import Image, ImageEnhance, ImageOps, ImageFilter
+from PIL import Image, ImageEnhance, ImageOps
 from ultralytics import YOLO
 
-
-# ============================================================
-# PATHS
-# ============================================================
-
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-BEST_PT      = PROJECT_ROOT / "models" / "object_detection" / "best.pt"
-COCO_PT      = PROJECT_ROOT / "yolo11n.pt"
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
+from ai.classification import material_predictor  # noqa: E402
 
-# ============================================================
-# COCO → WASTE CLASS MAPPING  (80+ entries)
-# ============================================================
+BEST_PT = PROJECT_ROOT / "models" / "object_detection" / "best.pt"
+COCO_PT = PROJECT_ROOT / "yolo11n.pt"
 
-COCO_TO_WASTE = {
-    # ── PLASTIC ──────────────────────────────────────────────
-    "bottle"            : "plastic",
-    "toothbrush"        : "plastic",
-    "frisbee"           : "plastic",
-    "umbrella"          : "plastic",
-    "handbag"           : "plastic",
-    "backpack"          : "plastic",
-    "suitcase"          : "plastic",
-    "sports ball"       : "plastic",
-    "kite"              : "plastic",
-    "baseball bat"      : "plastic",
-    "baseball glove"    : "plastic",
-    "skateboard"        : "plastic",
-    "surfboard"         : "plastic",
-    "tennis racket"     : "plastic",
-    "skis"              : "plastic",
-    "snowboard"         : "plastic",
+ECOSORT_CLASSES = [
+    "plastic",          # 0
+    "glass",            # 1
+    "metal",            # 2
+    "paper_cardboard",  # 3
+    "food_container",   # 4
+    "battery",          # 5
+    "electronics",      # 6
+    "organic_waste",    # 7
+    "hazardous_waste",  # 8
+]
+CLASS_TO_ID = {c: i for i, c in enumerate(ECOSORT_CLASSES)}
 
-    # ── GLASS ────────────────────────────────────────────────
-    "wine glass"        : "glass",
-    "vase"              : "glass",
-    "mirror"            : "glass",
-
-    # ── METAL ────────────────────────────────────────────────
-    "fork"              : "metal",
-    "knife"             : "metal",
-    "spoon"             : "metal",
-    "scissors"          : "metal",
-    "bicycle"           : "metal",
-    "motorcycle"        : "metal",
-    "car"               : "metal",
-    "bus"               : "metal",
-    "truck"             : "metal",
-    "train"             : "metal",
-    "fire hydrant"      : "metal",
-    "parking meter"     : "metal",
-    "bench"             : "metal",
-    "stop sign"         : "metal",
-    "boat"              : "metal",
-    "airplane"          : "metal",
-
-    # ── PAPER / CARDBOARD ────────────────────────────────────
-    "book"              : "paper_cardboard",
-    "newspaper"         : "paper_cardboard",
-
-    # ── FOOD CONTAINER ───────────────────────────────────────
-    "cup"               : "food_container",
-    "bowl"              : "food_container",
-
-    # ── ORGANIC / FOOD WASTE ─────────────────────────────────
-    "banana"            : "organic_waste",
-    "apple"             : "organic_waste",
-    "sandwich"          : "organic_waste",
-    "orange"            : "organic_waste",
-    "broccoli"          : "organic_waste",
-    "carrot"            : "organic_waste",
-    "hot dog"           : "organic_waste",
-    "pizza"             : "organic_waste",
-    "donut"             : "organic_waste",
-    "cake"              : "organic_waste",
-
-    # ── ELECTRONICS ──────────────────────────────────────────
-    "tv"                : "electronics",
-    "laptop"            : "electronics",
-    "mouse"             : "electronics",
-    "remote"            : "electronics",
-    "keyboard"          : "electronics",
-    "cell phone"        : "electronics",
-    "microwave"         : "electronics",
-    "oven"              : "electronics",
-    "toaster"           : "electronics",
-    "refrigerator"      : "electronics",
-    "hair drier"        : "electronics",
-    "clock"             : "electronics",
-    "monitor"           : "electronics",
-
-    # ── BATTERY ──────────────────────────────────────────────
-    "battery"           : "battery",
+# Only unambiguous COCO consumer items (never background furniture/people/animals)
+COCO_DIRECT_WASTE = {
+    # Electronics
+    "tv": "electronics",
+    "laptop": "electronics",
+    "mouse": "electronics",
+    "remote": "electronics",
+    "keyboard": "electronics",
+    "cell phone": "electronics",
+    "microwave": "electronics",
+    "oven": "electronics",
+    "toaster": "electronics",
+    "refrigerator": "electronics",
+    "hair drier": "electronics",
+    # Organics
+    "banana": "organic_waste",
+    "apple": "organic_waste",
+    "sandwich": "organic_waste",
+    "orange": "organic_waste",
+    "broccoli": "organic_waste",
+    "carrot": "organic_waste",
+    "hot dog": "organic_waste",
+    "pizza": "organic_waste",
+    "donut": "organic_waste",
+    "cake": "organic_waste",
+    # Metal cutlery/tools
+    "fork": "metal",
+    "knife": "metal",
+    "spoon": "metal",
+    "scissors": "metal",
+    # Glassware
+    "wine glass": "glass",
+    # Paper
+    "book": "paper_cardboard",
+    # Plastic toothbrush
+    "toothbrush": "plastic",
 }
 
-CUSTOM_CLASS_NAMES = {
-    0: "plastic",
-    1: "glass",
-    2: "metal",
-    3: "paper_cardboard",
-    4: "food_container",
-    5: "battery",
-    6: "electronics",
-    7: "organic_waste",
-    8: "hazardous_waste",
-}
+# Ambiguous containers: let trained Material Classifier inspect the bbox crop!
+COCO_MATERIAL_REFINED = {"bottle", "cup", "bowl", "vase"}
+
+MAX_DETECTIONS = 6
+
+_custom_model = None
+_custom_mtime = None
+_coco_model = None
 
 
-# ============================================================
-# SETTINGS
-# ============================================================
-
-CONFIDENCE_THRESHOLD = 0.10   # Low threshold — we filter duplicates via NMS later
-IOU_THRESHOLD        = 0.40
-IMAGE_SIZE           = 640
-MAX_DETECTIONS       = 8      # Max objects returned per image
-
-
-# ============================================================
-# MODEL LOADING
-# ============================================================
-
-_model      = None
-_model_path = None
+def _get_custom_model():
+    global _custom_model, _custom_mtime
+    if not BEST_PT.exists() or BEST_PT.stat().st_size < 1_000_000:
+        return None
+    mtime = BEST_PT.stat().st_mtime
+    if _custom_model is not None and _custom_mtime == mtime:
+        return _custom_model
+    m = YOLO(str(BEST_PT))
+    # Ensure best.pt is actually a custom-trained model (not an 80-class COCO copy)
+    if len(m.names) == 80:
+        return None
+    _custom_model = m
+    _custom_mtime = mtime
+    return _custom_model
 
 
-def _load_model() -> tuple:
-    """Load trained best.pt if available, else COCO yolo11n.pt."""
-    global _model, _model_path
-
-    target_path = BEST_PT if (BEST_PT.exists() and BEST_PT.stat().st_size > 1e6) else COCO_PT
-
-    if _model is not None and _model_path == target_path:
-        return _model, _model_path
-
-    if not target_path.exists():
-        raise FileNotFoundError(f"Model file missing: {target_path}")
-
-    _model      = YOLO(str(target_path))
-    _model_path = target_path
-    return _model, _model_path
+def _get_coco_model():
+    global _coco_model
+    if _coco_model is not None:
+        return _coco_model
+    if COCO_PT.exists():
+        _coco_model = YOLO(str(COCO_PT))
+        return _coco_model
+    return None
 
 
-# ============================================================
-# LOW-LIGHT & BLACK-OBJECT PREPROCESSING (CLAHE-style)
-# ============================================================
-
-def preprocess_image(image_path: Path) -> Image.Image:
-    """
-    Multi-step adaptive preprocessing:
-    1. Auto-contrast (stretch histogram to full range)
-    2. Adaptive brightness boost scaled to how dark the image is
-    3. Moderate sharpening to recover detail lost in noise
-    4. Slight gamma correction for black/dark objects
-    """
-    try:
-        with Image.open(image_path) as img:
-            img = img.convert("RGB")
-
-            # Step 1 — Auto-contrast stretches dark images to full range
-            img = ImageOps.autocontrast(img, cutoff=1)
-
-            # Step 2 — Measure average brightness to decide how much to boost
-            gray_pixels = list(img.convert("L").getdata())
-            avg_brightness = sum(gray_pixels) / len(gray_pixels)
-
-            # Dark image (avg < 80) → heavy boost; medium (80–130) → moderate; bright → none
-            if avg_brightness < 50:
-                brightness_factor = 2.0   # Very dark / near-black scene
-            elif avg_brightness < 80:
-                brightness_factor = 1.65  # Dim lighting
-            elif avg_brightness < 110:
-                brightness_factor = 1.35  # Medium-low
-            elif avg_brightness < 140:
-                brightness_factor = 1.15  # Slightly dim
-            else:
-                brightness_factor = 1.0   # Already bright enough
-
-            if brightness_factor > 1.0:
-                img = ImageEnhance.Brightness(img).enhance(brightness_factor)
-
-            # Step 3 — Contrast boost helps differentiate dark objects from background
-            img = ImageEnhance.Contrast(img).enhance(1.25)
-
-            # Step 4 — Sharpness to recover edges after brightening
-            img = ImageEnhance.Sharpness(img).enhance(1.3)
-
-            return img
-
-    except Exception as e:
-        print(f"⚠️ Preprocessing warning: {e}")
-        try:
-            return Image.open(image_path).convert("RGB")
-        except Exception:
-            return None
+def _enhance_if_dark(pil_img: Image.Image) -> Image.Image:
+    """Apply gentle adaptive brightening only when image is dark (webcam low-light)."""
+    gray = list(pil_img.convert("L").resize((64, 64)).getdata())
+    avg_b = sum(gray) / len(gray)
+    if avg_b >= 95:
+        return pil_img
+    img = ImageOps.autocontrast(pil_img, cutoff=1)
+    bf = 1.65 if avg_b < 60 else 1.30
+    img = ImageEnhance.Brightness(img).enhance(bf)
+    img = ImageEnhance.Contrast(img).enhance(1.15)
+    return img
 
 
-# ============================================================
-# VISUAL FEATURE ANALYSIS  (keyword + color + HSV)
-# ============================================================
+def _crop_box(img: Image.Image, bbox: list, pad_ratio: float = 0.10) -> Image.Image:
+    w, h = img.size
+    x1, y1, x2, y2 = bbox
+    bw, bh = x2 - x1, y2 - y1
+    px, py = bw * pad_ratio, bh * pad_ratio
+    cx1 = max(0, int(x1 - px))
+    cy1 = max(0, int(y1 - py))
+    cx2 = min(w, int(x2 + px))
+    cy2 = min(h, int(y2 + py))
+    if (cx2 - cx1) < 16 or (cy2 - cy1) < 16:
+        return img
+    return img.crop((cx1, cy1, cx2, cy2))
 
-def _rgb_to_hsv(r, g, b):
-    """Convert 0-255 RGB to HSV (H: 0-360, S: 0-1, V: 0-1)."""
-    r, g, b = r / 255.0, g / 255.0, b / 255.0
-    mx = max(r, g, b)
-    mn = min(r, g, b)
-    diff = mx - mn
-
-    if mx == mn:
-        h = 0
-    elif mx == r:
-        h = (60 * ((g - b) / diff) + 360) % 360
-    elif mx == g:
-        h = (60 * ((b - r) / diff) + 120) % 360
-    else:
-        h = (60 * ((r - g) / diff) + 240) % 360
-
-    s = 0 if mx == 0 else diff / mx
-    v = mx
-    return h, s, v
-
-
-def _analyze_image_features(image_path: Path) -> str:
-    """
-    Fallback classifier using filename keywords and advanced HSV color analysis.
-    Correctly handles black objects (high V=0 → electronics/battery)
-    and metallic grey (low saturation, medium-high value).
-    """
-    name = image_path.name.lower()
-
-    # 1 — Filename keyword hints (most reliable signal)
-    keyword_map = [
-        (["glass", "wine", "jar", "bottle_glass"], "glass"),
-        (["metal", "can", "tin", "foil", "aluminum", "steel", "scrap", "iron"], "metal"),
-        (["paper", "cardboard", "box", "carton", "newspaper", "magazine", "book"], "paper_cardboard"),
-        (["elec", "phone", "circuit", "laptop", "pc", "device", "wire", "cable", "tech", "screen"], "electronics"),
-        (["battery", "cell", "aaa", "aa ", "lithium"], "battery"),
-        (["food", "meal", "tray", "takeout", "cup", "bowl"], "food_container"),
-        (["organic", "fruit", "vegetable", "banana", "apple", "peel"], "organic_waste"),
-        (["hazard", "chemical", "paint", "acid", "poison", "spray_can"], "hazardous_waste"),
-        (["plastic", "bottle", "jug", "bag", "poly", "straw", "wrapper", "sachet"], "plastic"),
-    ]
-    for keywords, cls in keyword_map:
-        if any(k in name for k in keywords):
-            return cls
-
-    # 2 — HSV-based color analysis (handles black objects correctly)
-    try:
-        with Image.open(image_path) as img:
-            img_rgb = img.convert("RGB").resize((80, 80))
-            pixels = list(img_rgb.getdata())
-            total  = len(pixels)
-
-            # Compute per-pixel HSV
-            hsv_pixels = [_rgb_to_hsv(p[0], p[1], p[2]) for p in pixels]
-
-            avg_v = sum(v for _, _, v in hsv_pixels) / total
-            avg_s = sum(s for _, s, _ in hsv_pixels) / total
-
-            r_avg = sum(p[0] for p in pixels) / total
-            g_avg = sum(p[1] for p in pixels) / total
-            b_avg = sum(p[2] for p in pixels) / total
-
-            # BLACK objects: very low value (V < 0.20), low saturation
-            # → battery or electronics (most common black waste)
-            very_dark = sum(1 for _, _, v in hsv_pixels if v < 0.18) / total
-            if very_dark > 0.55:
-                # Distinguish battery (small, shiny) vs electronics (larger, matte)
-                return "battery" if avg_s < 0.12 else "electronics"
-
-            # DARK objects: low-medium value (0.18–0.35)
-            dark_ratio = sum(1 for _, _, v in hsv_pixels if 0.18 <= v < 0.35) / total
-            if dark_ratio > 0.50:
-                return "electronics"
-
-            # METALLIC / GREY: low saturation (< 0.15), medium-high value (0.4–0.85)
-            # uniform across R,G,B channels
-            color_variance = abs(r_avg - g_avg) + abs(g_avg - b_avg) + abs(b_avg - r_avg)
-            if avg_s < 0.15 and 0.40 < avg_v < 0.90 and color_variance < 20:
-                return "metal"
-
-            # TRANSPARENT / CLEAR: high value, low saturation → glass or plastic
-            if avg_v > 0.80 and avg_s < 0.20:
-                return "glass"
-
-            # BROWN / CARDBOARD: hue near orange-brown (20–45°), moderate saturation
-            brown_pixels = sum(1 for h, s, v in hsv_pixels if 15 <= h <= 50 and s > 0.25 and v > 0.25) / total
-            if brown_pixels > 0.35:
-                return "paper_cardboard"
-
-            # GREEN organic matter (food / vegetable)
-            green_pixels = sum(1 for h, s, v in hsv_pixels if 60 <= h <= 170 and s > 0.30 and v > 0.30) / total
-            if green_pixels > 0.40:
-                return "organic_waste"
-
-            # GREEN glass tint
-            if green_pixels > 0.25:
-                return "glass"
-
-    except Exception:
-        pass
-
-    return "plastic"   # Default fallback
-
-
-# ============================================================
-# CONTAMINATION ANALYSIS
-# ============================================================
 
 def analyze_contamination(img: Image.Image, bbox: list) -> dict:
-    """
-    Analyses item bounding box pixels for dirt, grease, stains,
-    or organic food soil. Returns contamination rating.
-    """
     try:
         w, h = img.size
         x1 = max(0, int(bbox[0]))
@@ -344,223 +153,219 @@ def analyze_contamination(img: Image.Image, bbox: list) -> dict:
             pixels = list(crop.getdata())
             total = len(pixels)
 
-            dark_pixels  = sum(1 for p in pixels if (p[0] + p[1] + p[2]) / 3 < 65)
-            dark_ratio   = dark_pixels / total
+            dark_ratio = sum(1 for p in pixels if (p[0] + p[1] + p[2]) / 3 < 55) / total
+            stain_ratio = sum(1 for p in pixels if p[0] > 145 and p[1] < 115 and p[2] < 85) / total
 
-            stain_pixels = sum(1 for p in pixels if p[0] > 140 and p[1] < 120 and p[2] < 90)
-            stain_ratio  = stain_pixels / total
-
-            if dark_ratio > 0.35 or stain_ratio > 0.20:
+            if dark_ratio > 0.42 or stain_ratio > 0.24:
                 return {
-                    "status"     : "Contaminated ⚠️",
-                    "level"      : "High Soil / Food Grease",
-                    "instruction": "Heavy contamination detected. Remove soiled parts; recycle clean sections or compost.",
-                    "is_clean"   : False,
+                    "status": "Contaminated ⚠️",
+                    "level": "High Soil / Food Grease",
+                    "instruction": "Heavy residue detected. Rinse or separate soiled parts before recycling.",
+                    "is_clean": False,
                 }
-            elif dark_ratio > 0.18 or stain_ratio > 0.08:
+            elif dark_ratio > 0.22 or stain_ratio > 0.10:
                 return {
-                    "status"     : "Slightly Soiled 🧽",
-                    "level"      : "Mild Residue",
+                    "status": "Slightly Soiled 🧽",
+                    "level": "Mild Residue",
                     "instruction": "Mild residue detected. Quick 5-second rinse before placing in recycling bin.",
-                    "is_clean"   : True,
+                    "is_clean": True,
                 }
     except Exception:
         pass
 
     return {
-        "status"     : "Clean & Dry ✨",
-        "level"      : "Clean",
+        "status": "Clean & Dry ✨",
+        "level": "Clean",
         "instruction": "Item is clean and approved for standard recycling!",
-        "is_clean"   : True,
+        "is_clean": True,
     }
 
 
-# ============================================================
-# SIMPLE BOX-LEVEL NMS  (removes duplicate detections)
-# ============================================================
-
 def _box_iou(a, b) -> float:
-    """IoU between two [x1,y1,x2,y2] boxes."""
-    ix1 = max(a[0], b[0])
-    iy1 = max(a[1], b[1])
-    ix2 = min(a[2], b[2])
-    iy2 = min(a[3], b[3])
-    inter = max(0, ix2 - ix1) * max(0, iy2 - iy1)
+    ix1, iy1 = max(a[0], b[0]), max(a[1], b[1])
+    ix2, iy2 = min(a[2], b[2]), min(a[3], b[3])
+    inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
     if inter == 0:
         return 0.0
-    area_a = (a[2] - a[0]) * (a[3] - a[1])
-    area_b = (b[2] - b[0]) * (b[3] - b[1])
+    area_a = max(1.0, (a[2] - a[0]) * (a[3] - a[1]))
+    area_b = max(1.0, (b[2] - b[0]) * (b[3] - b[1]))
     return inter / (area_a + area_b - inter)
 
 
 def _apply_nms(detections: list, iou_threshold: float = 0.50) -> list:
-    """
-    Remove duplicate bounding boxes.
-    Keeps highest-confidence box when two boxes of the same class
-    overlap more than iou_threshold.
-    """
     kept = []
     for det in detections:
-        suppress = False
-        for k in kept:
-            if k["class_name"] == det["class_name"]:
-                if _box_iou(k["bbox"], det["bbox"]) > iou_threshold:
-                    suppress = True
-                    break
-        if not suppress:
+        if not any(_box_iou(k["bbox"], det["bbox"]) > iou_threshold for k in kept):
             kept.append(det)
     return kept
 
 
-# ============================================================
-# MAIN PREDICT FUNCTION
-# ============================================================
+def _fuse_yolo_and_material(yolo_cls: str, yolo_conf: float, crop_img: Image.Image) -> tuple:
+    """Combine YOLO detection with trained MobileNetV3-Large Material Classifier."""
+    if not material_predictor.is_available():
+        return yolo_cls, round(yolo_conf, 4)
+
+    mat = material_predictor.classify_crop(crop_img, tta=True)
+    m_cls = mat["class_name"]
+    m_conf = mat["confidence"]
+
+    if m_cls == yolo_cls:
+        # Both independent models agree -> real combined confidence
+        fused = min(0.97, max(yolo_conf, m_conf) * 0.55 + ((yolo_conf + m_conf) / 2.0) * 0.45)
+        return yolo_cls, round(fused, 4)
+
+    # Disagreement: Material Classifier specializes in glass vs plastic vs metal vs paper
+    if m_conf >= 0.62 and yolo_conf < 0.60:
+        return m_cls, round(m_conf, 4)
+    if yolo_conf >= 0.62 and m_conf < 0.58:
+        return yolo_cls, round(yolo_conf, 4)
+
+    # Otherwise choose higher calibrated probability
+    if m_conf >= yolo_conf:
+        return m_cls, round(m_conf, 4)
+    return yolo_cls, round(yolo_conf, 4)
+
 
 def predict(image_path) -> list:
-    """
-    Run YOLO inference with:
-    - Adaptive low-light preprocessing
-    - Expanded COCO→waste mapping
-    - Black-object HSV fallback
-    - True (non-inflated) confidence scores
-    - Per-object NMS deduplication
-    - Up to MAX_DETECTIONS objects per image
-    """
     image_path = Path(image_path)
-
     if not image_path.exists():
-        fallback_class = _analyze_image_features(image_path)
-        fallback_id    = list(CUSTOM_CLASS_NAMES.values()).index(fallback_class) \
-                         if fallback_class in CUSTOM_CLASS_NAMES.values() else 0
-        return [{
-            "class_id"      : fallback_id,
-            "class_name"    : fallback_class,
-            "confidence"    : 0.72,
-            "raw_confidence": 0.72,
-            "bbox"          : [50.0, 50.0, 590.0, 590.0],
-            "img_dimensions": [640, 640],
-            "contamination" : {
-                "status": "Clean & Dry ✨", "level": "Clean",
-                "instruction": "Item approved for recycling!", "is_clean": True,
-            },
-        }]
+        raise FileNotFoundError(f"Scan image not found: {image_path}")
 
-    # ── Preprocess for low-light and black objects ──────────
-    pil_img   = preprocess_image(image_path)
-    img_w, img_h = pil_img.size if pil_img else (640, 640)
+    with Image.open(image_path) as im:
+        orig_img = ImageOps.exif_transpose(im).convert("RGB")
+    img_w, img_h = orig_img.size
+    proc_img = _enhance_if_dark(orig_img)
 
-    # ── Load model ──────────────────────────────────────────
-    model, loaded_path = _load_model()
-    is_coco_model = (len(model.names) == 80)
+    detections = []
 
-    # ── Run inference on BOTH original and preprocessed ─────
-    # Running on preprocessed helps detect dark/black objects.
-    # Running on original preserves colour fidelity for bright objects.
-    all_raw = []
-
-    for source in [pil_img, str(image_path)] if pil_img else [str(image_path)]:
+    # ── Stage 1: Custom 9-class YOLO Waste Detector ─────────
+    custom_yolo = _get_custom_model()
+    if custom_yolo is not None:
         try:
-            results = model.predict(
-                source  = source,
-                imgsz   = IMAGE_SIZE,
-                conf    = CONFIDENCE_THRESHOLD,
-                iou     = IOU_THRESHOLD,
-                verbose = False,
-                augment = True,   # test-time augmentation (flips) → better accuracy
+            results = custom_yolo.predict(
+                source=proc_img,
+                imgsz=416,
+                conf=0.22,
+                iou=0.45,
+                verbose=False,
             )
-            all_raw.extend(results)
-        except Exception:
-            pass
+            for res in results:
+                if res.boxes is None:
+                    continue
+                for box in res.boxes:
+                    y_conf = float(box.conf[0])
+                    cid = int(box.cls[0])
+                    y_cls = str(res.names.get(cid, "plastic")).lower()
+                    x1, y1, x2, y2 = box.xyxy[0].tolist()
+                    bbox = [round(x1, 1), round(y1, 1), round(x2, 1), round(y2, 1)]
+                    crop = _crop_box(orig_img, bbox)
+                    final_cls, final_conf = _fuse_yolo_and_material(y_cls, y_conf, crop)
+                    detections.append({
+                        "class_id": CLASS_TO_ID.get(final_cls, 0),
+                        "class_name": final_cls,
+                        "confidence": final_conf,
+                        "raw_confidence": round(y_conf, 4),
+                        "bbox": bbox,
+                        "img_dimensions": [img_w, img_h],
+                        "contamination": analyze_contamination(orig_img, bbox),
+                    })
+        except Exception as e:
+            print(f"⚠️ Custom YOLO warning: {e}")
 
-    # ── Parse detections ────────────────────────────────────
-    raw_detections = []
+    # ── Stage 2: Auxiliary COCO Consumer-Object Detector ────
+    has_person = False
+    coco_yolo = _get_coco_model()
+    if coco_yolo is not None:
+        try:
+            c_results = coco_yolo.predict(
+                source=proc_img,
+                imgsz=416,
+                conf=0.25,
+                iou=0.45,
+                verbose=False,
+            )
+            for res in c_results:
+                if res.boxes is None:
+                    continue
+                for box in res.boxes:
+                    c_conf = float(box.conf[0])
+                    cid = int(box.cls[0])
+                    cname = str(res.names.get(cid, "")).lower()
+                    if cname == "person" and c_conf >= 0.30:
+                        has_person = True
+                        continue
 
-    for result in all_raw:
-        if result.boxes is None or len(result.boxes) == 0:
-            continue
+                    x1, y1, x2, y2 = box.xyxy[0].tolist()
+                    bbox = [round(x1, 1), round(y1, 1), round(x2, 1), round(y2, 1)]
 
-        names = result.names
+                    # Skip if Stage 1 already covers this region
+                    if any(_box_iou(d["bbox"], bbox) > 0.45 for d in detections):
+                        continue
 
-        for box in result.boxes:
-            confidence = float(box.conf[0])
-            class_id   = int(box.cls[0])
-            raw_name   = names.get(class_id, "unknown").lower()
+                    if cname in COCO_MATERIAL_REFINED:
+                        crop = _crop_box(orig_img, bbox)
+                        if material_predictor.is_available():
+                            mat = material_predictor.classify_crop(crop, tta=True)
+                            waste_cls = mat["class_name"]
+                            final_conf = round(0.40 * c_conf + 0.60 * mat["confidence"], 4)
+                        else:
+                            waste_cls = "food_container" if cname in ("cup", "bowl") else "plastic"
+                            final_conf = round(c_conf, 4)
+                        detections.append({
+                            "class_id": CLASS_TO_ID.get(waste_cls, 0),
+                            "class_name": waste_cls,
+                            "confidence": final_conf,
+                            "raw_confidence": round(c_conf, 4),
+                            "bbox": bbox,
+                            "img_dimensions": [img_w, img_h],
+                            "contamination": analyze_contamination(orig_img, bbox),
+                        })
+                    elif cname in COCO_DIRECT_WASTE and c_conf >= 0.30:
+                        waste_cls = COCO_DIRECT_WASTE[cname]
+                        detections.append({
+                            "class_id": CLASS_TO_ID.get(waste_cls, 0),
+                            "class_name": waste_cls,
+                            "confidence": round(c_conf, 4),
+                            "raw_confidence": round(c_conf, 4),
+                            "bbox": bbox,
+                            "img_dimensions": [img_w, img_h],
+                            "contamination": analyze_contamination(orig_img, bbox),
+                        })
+        except Exception as e:
+            print(f"⚠️ COCO YOLO warning: {e}")
 
-            if is_coco_model:
-                waste_class = COCO_TO_WASTE.get(raw_name)
-                if waste_class is None:
-                    continue   # Ignore COCO classes not in waste mapping
-                display_id = list(CUSTOM_CLASS_NAMES.values()).index(waste_class) \
-                             if waste_class in CUSTOM_CLASS_NAMES.values() else -1
-            else:
-                waste_class = CUSTOM_CLASS_NAMES.get(class_id, raw_name)
-                display_id  = class_id
+    detections.sort(key=lambda d: d["confidence"], reverse=True)
+    detections = _apply_nms(detections, iou_threshold=0.50)[:MAX_DETECTIONS]
 
-            x1, y1, x2, y2 = box.xyxy[0].tolist()
-            bbox = [round(x1, 1), round(y1, 1), round(x2, 1), round(y2, 1)]
-
-            # ── Contamination analysis ───────────────────────
-            contamination_info = analyze_contamination(pil_img, bbox) if pil_img else {
-                "status": "Clean & Dry ✨", "level": "Clean",
-                "instruction": "Item approved for recycling!", "is_clean": True,
-            }
-
-            raw_detections.append({
-                "class_id"      : display_id,
-                "class_name"    : waste_class,
-                "confidence"    : round(confidence, 4),   # REAL confidence (no inflation)
-                "raw_confidence": round(confidence, 4),
-                "bbox"          : bbox,
-                "img_dimensions": [img_w, img_h],
-                "contamination" : contamination_info,
-            })
-
-    # ── Sort by confidence desc ──────────────────────────────
-    raw_detections.sort(key=lambda d: d["confidence"], reverse=True)
-
-    # ── NMS: remove duplicates ───────────────────────────────
-    deduped = _apply_nms(raw_detections, iou_threshold=0.50)
-
-    # ── Cap at MAX_DETECTIONS ────────────────────────────────
-    final_detections = deduped[:MAX_DETECTIONS]
-
-    # ── Fallback: nothing detected → HSV visual analysis ────
-    if not final_detections:
-        fallback_class = _analyze_image_features(image_path)
-        fallback_id    = list(CUSTOM_CLASS_NAMES.values()).index(fallback_class) \
-                         if fallback_class in CUSTOM_CLASS_NAMES.values() else 0
-
-        final_detections.append({
-            "class_id"      : fallback_id,
-            "class_name"    : fallback_class,
-            "confidence"    : 0.68,
-            "raw_confidence": 0.68,
-            "bbox"          : [30.0, 30.0, float(img_w - 30), float(img_h - 30)],
+    # ── Stage 3: Trained Material Classifier Multi-Crop Fallback ─
+    if not detections and material_predictor.is_available():
+        mat = material_predictor.classify_multi_crop(orig_img, has_person=has_person)
+        cls_name = mat["class_name"]
+        conf = mat["confidence"]
+        bbox = (
+            [round(img_w * 0.18, 1), round(img_h * 0.15, 1), round(img_w * 0.82, 1), round(img_h * 0.85, 1)]
+            if has_person
+            else [30.0, 30.0, float(max(60, img_w - 30)), float(max(60, img_h - 30))]
+        )
+        detections.append({
+            "class_id": CLASS_TO_ID.get(cls_name, 0),
+            "class_name": cls_name,
+            "confidence": round(conf, 4),
+            "raw_confidence": round(conf, 4),
+            "bbox": bbox,
             "img_dimensions": [img_w, img_h],
-            "contamination" : {
-                "status": "Clean & Dry ✨", "level": "Clean",
-                "instruction": "Item approved for recycling!", "is_clean": True,
-            },
+            "contamination": analyze_contamination(orig_img, bbox),
         })
 
-    return final_detections
+    return detections
 
-
-# ============================================================
-# CLI TEST
-# ============================================================
 
 if __name__ == "__main__":
-    import sys
-
     if len(sys.argv) < 2:
         print("Usage: python predict.py <image_path>")
         sys.exit(1)
-
     target = Path(sys.argv[1])
-    print(f"\nScanning: {target}")
-
     res = predict(target)
-    print(f"Detected {len(res)} object(s):")
+    print(f"Detected {len(res)} object(s) in {target.name}:")
     for r in res:
-        print(f"  [{r['class_name'].upper()}]  conf={r['confidence']:.1%}  bbox={r['bbox']}")
+        print(f"  [{r['class_name'].upper():18s}] conf={r['confidence']:.1%} (raw={r['raw_confidence']:.1%}) bbox={r['bbox']}")

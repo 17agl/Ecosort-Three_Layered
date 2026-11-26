@@ -234,7 +234,7 @@ export default function TaskDetails() {
           </div>
 
           <div style={{ marginTop: "14px", display: "flex", justifyContent: "space-between", fontSize: "12px", color: "var(--text-muted)" }}>
-            <span>Ward: <strong>{task.ward}</strong></span>
+            <span>Locality: <strong>{task.areaName || task.ward}</strong></span>
             <span>Severity: <strong>{task.severity}</strong></span>
           </div>
         </div>

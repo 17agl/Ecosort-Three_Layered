@@ -5,11 +5,12 @@ function ReportGarbageForm({ userLocation }) {
   const [areaName, setAreaName]       = useState("");
   const [wasteType, setWasteType]     = useState("Plastic & Mixed Packaging");
   const [description, setDescription] = useState("");
-  const [reportMsg, setReportMsg]     = useState("");
+  const [successData, setSuccessData] = useState(null);
+  const [errorMsg, setErrorMsg]       = useState("");
   const [submitting, setSubmitting]   = useState(false);
 
-  const defaultLat = userLocation?.lat || 28.6139;
-  const defaultLng = userLocation?.lng || 77.2090;
+  const defaultLat = userLocation?.lat || 28.6672;
+  const defaultLng = userLocation?.lng || 77.4385;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -17,26 +18,32 @@ function ReportGarbageForm({ userLocation }) {
 
     try {
       setSubmitting(true);
-      setReportMsg("");
+      setErrorMsg("");
+      setSuccessData(null);
 
       const res = await reportGarbageHotspot({
-        area_name: areaName,
+        area_name: areaName.trim(),
         lat: defaultLat,
         lng: defaultLng,
         waste_type: wasteType,
-        description: description || "Garbage accumulation reported by citizen.",
+        description: description.trim() || "Garbage accumulation reported by citizen via EcoSort AI.",
       });
 
-      if (res.status === "success") {
-        setReportMsg(`Report successfully filed for ${areaName}! Municipal cleanup team notified.`);
+      if (res && (res.status === "success" || res.complaint_id)) {
+        setSuccessData({
+          complaintId: res.complaint_id || res.hotspot?.complaint_id || "CMP-QUEUED",
+          area: areaName.trim(),
+          waste: wasteType,
+          message: res.message || `Garbage accumulation at ${areaName.trim()} reported successfully!`
+        });
         setAreaName("");
         setDescription("");
       } else {
-        setReportMsg("Report submitted successfully.");
+        throw new Error(res?.message || "Received unexpected response from server.");
       }
     } catch (err) {
       console.error("Report error:", err);
-      setReportMsg("Failed to submit report. Please check server connection.");
+      setErrorMsg(err.message || "Failed to submit report. Please verify server connection.");
     } finally {
       setSubmitting(false);
     }
@@ -65,7 +72,7 @@ function ReportGarbageForm({ userLocation }) {
         </div>
 
         <div style={{ background: "#ffebee", border: "1px solid #ffcdd2", padding: "6px 12px", borderRadius: "12px", fontSize: "11px", fontWeight: "bold", color: "#c62828" }}>
-          📍 Location: {userLocation?.city || userLocation?.displayName || "Active GPS Area"}
+          📍 Location: {userLocation?.city || userLocation?.displayName || "Ghaziabad GIS Region"}
         </div>
       </div>
 
@@ -76,7 +83,7 @@ function ReportGarbageForm({ userLocation }) {
           </label>
           <input
             type="text"
-            placeholder="e.g., Sector 4 Bus Station or Main Market Alley"
+            placeholder="e.g., Sector 7 Market, Indirapuram, or Raj Nagar"
             value={areaName}
             onChange={(e) => setAreaName(e.target.value)}
             required
@@ -112,6 +119,7 @@ function ReportGarbageForm({ userLocation }) {
             <option value="Organic & Food Waste">🍎 Organic &amp; Rotten Food</option>
             <option value="E-Waste & Hazardous Scrap">⚡ E-Waste &amp; Batteries</option>
             <option value="Glass & Metal Litter">🍾 Glass &amp; Metal Scrap</option>
+            <option value="Construction & Demolition Debris">🧱 Construction &amp; Demolition Debris</option>
           </select>
         </div>
 
@@ -136,9 +144,65 @@ function ReportGarbageForm({ userLocation }) {
           />
         </div>
 
-        {reportMsg && (
-          <div style={{ gridColumn: "1 / -1", padding: "12px 16px", borderRadius: "12px", background: "#e8f5e9", border: "1px solid #a5d6a7", color: "#1b5e20", fontSize: "13px", fontWeight: "600" }}>
-            ✅ {reportMsg}
+        {/* Real Success Feedback */}
+        {successData && (
+          <div
+            style={{
+              gridColumn: "1 / -1",
+              padding: "16px 20px",
+              borderRadius: "14px",
+              background: "#e8f5e9",
+              border: "1.5px solid #66bb6a",
+              color: "#1b5e20",
+              boxShadow: "0 2px 10px rgba(27,94,32,0.06)"
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px" }}>
+              <div style={{ fontSize: "15px", fontWeight: "800", display: "flex", alignItems: "center", gap: "8px" }}>
+                <span>✅</span>
+                <span>Report Successfully Filed &amp; Transmitted!</span>
+              </div>
+              <div
+                style={{
+                  background: "#1b5e20",
+                  color: "#ffffff",
+                  fontSize: "12px",
+                  fontWeight: "700",
+                  padding: "4px 12px",
+                  borderRadius: "20px"
+                }}
+              >
+                Ticket: {successData.complaintId}
+              </div>
+            </div>
+            <p style={{ margin: "8px 0 4px", fontSize: "13px", color: "#2e7d32" }}>
+              {successData.message} It is now listed in the <strong>Municipal Admin Command Portal</strong> for verification and squad assignment.
+            </p>
+            <div style={{ fontSize: "12px", color: "#43a047", fontWeight: "600" }}>
+              📍 Locality: {successData.area} • Category: {successData.waste} • Status: Queued for Verification
+            </div>
+          </div>
+        )}
+
+        {/* Real Error Feedback */}
+        {errorMsg && (
+          <div
+            style={{
+              gridColumn: "1 / -1",
+              padding: "14px 18px",
+              borderRadius: "14px",
+              background: "#fee2e2",
+              border: "1.5px solid #ef4444",
+              color: "#991b1b",
+              fontSize: "13px",
+              fontWeight: "600",
+              display: "flex",
+              alignItems: "center",
+              gap: "10px"
+            }}
+          >
+            <span>⚠️</span>
+            <span>Submission Error: {errorMsg}</span>
           </div>
         )}
 
@@ -149,17 +213,17 @@ function ReportGarbageForm({ userLocation }) {
             style={{
               padding: "12px 24px",
               borderRadius: "14px",
-              background: "linear-gradient(135deg, #d32f2f, #b71c1c)",
+              background: submitting ? "#9e9e9e" : "linear-gradient(135deg, #d32f2f, #b71c1c)",
               color: "#ffffff",
               fontWeight: "bold",
               fontSize: "13px",
               border: "none",
-              cursor: "pointer",
+              cursor: submitting ? "not-allowed" : "pointer",
               boxShadow: "0 4px 14px rgba(211,47,47,0.25)",
               transition: "all 0.2s ease"
             }}
           >
-            {submitting ? "Submitting Report..." : "📢 Submit Citizen Garbage Report"}
+            {submitting ? "Submitting Report to Municipal..." : "📢 Submit Citizen Garbage Report"}
           </button>
         </div>
       </form>

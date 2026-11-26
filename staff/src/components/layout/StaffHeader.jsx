@@ -16,8 +16,6 @@ import {
 export default function StaffHeader({ onToggleSidebar }) {
   const {
     currentStaff,
-    staffList,
-    switchStaff,
     metrics,
     dutyStatus,
     setDutyStatus,
@@ -31,7 +29,7 @@ export default function StaffHeader({ onToggleSidebar }) {
 
   const navigate = useNavigate();
   const [showNotifications, setShowNotifications] = useState(false);
-  const [showStaffSwitcher, setShowStaffSwitcher] = useState(false);
+  const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [currentTime, setCurrentTime] = useState(new Date().toLocaleTimeString());
 
   // Clock tick
@@ -358,7 +356,7 @@ export default function StaffHeader({ onToggleSidebar }) {
         {/* Staff Profile & Switcher Pill */}
         <div style={{ position: "relative" }}>
           <button
-            onClick={() => setShowStaffSwitcher(!showStaffSwitcher)}
+            onClick={() => setShowProfileMenu(!showProfileMenu)}
             style={{
               display: "flex",
               alignItems: "center",
@@ -393,83 +391,57 @@ export default function StaffHeader({ onToggleSidebar }) {
             <span style={{ fontSize: "11px", color: "var(--text-muted)" }}>▼</span>
           </button>
 
-          {/* Quick Staff Switcher Dropdown */}
-          {showStaffSwitcher && (
+          {/* Current Staff Profile Dropdown */}
+          {showProfileMenu && (
             <div
               style={{
                 position: "absolute",
                 top: "calc(100% + 8px)",
                 right: 0,
-                width: "280px",
+                width: "270px",
                 backgroundColor: "#ffffff",
                 borderRadius: "14px",
                 boxShadow: "0 10px 30px rgba(0,0,0,0.12)",
                 border: "1px solid var(--border-subtle)",
                 zIndex: 60,
-                padding: "10px"
+                padding: "14px"
               }}
             >
-              <div style={{ padding: "8px 10px", borderBottom: "1px solid var(--border-subtle)", marginBottom: "8px" }}>
-                <p style={{ fontSize: "11px", fontWeight: "700", color: "var(--text-muted)", textTransform: "uppercase" }}>
-                  Active Staff Member
+              <div style={{ borderBottom: "1px solid var(--border-subtle)", paddingBottom: "10px", marginBottom: "10px" }}>
+                <p style={{ fontSize: "10px", fontWeight: "700", color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                  Authenticated Field Staff
                 </p>
-                <p style={{ fontSize: "13px", fontWeight: "700", color: "var(--text-main)" }}>
-                  {currentStaff.name} ({currentStaff.id})
+                <p style={{ fontSize: "14px", fontWeight: "800", color: "var(--text-main)", marginTop: "2px" }}>
+                  {currentStaff.name}
                 </p>
-                <p style={{ fontSize: "11px", color: "var(--primary)", fontWeight: "600" }}>
-                  ⭐ {currentStaff.rating} • {currentStaff.team}
+                <p style={{ fontSize: "11.5px", color: "var(--primary)", fontWeight: "600", marginTop: "2px" }}>
+                  ID: {currentStaff.id || currentStaff.employee_id} • {currentStaff.role}
+                </p>
+                <p style={{ fontSize: "11px", color: "var(--text-secondary)", marginTop: "3px" }}>
+                  📍 Locality: <strong>{currentStaff.assigned_locality || currentStaff.assignedLocality || currentStaff.zone || "Ghaziabad Central"}</strong>
+                </p>
+                <p style={{ fontSize: "11px", color: "var(--text-secondary)", marginTop: "2px" }}>
+                  🚛 Vehicle: <strong>{currentStaff.vehicleAssigned || "Sanitation Hopper #04"}</strong>
                 </p>
               </div>
 
-              <p style={{ fontSize: "10px", fontWeight: "700", color: "var(--text-muted)", textTransform: "uppercase", padding: "4px 10px" }}>
-                Switch Field Worker
-              </p>
-              {staffList.map((s) => (
-                <button
-                  key={s.id}
-                  onClick={() => {
-                    switchStaff(s.id);
-                    setShowStaffSwitcher(false);
-                  }}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "10px",
-                    width: "100%",
-                    padding: "8px 10px",
-                    borderRadius: "8px",
-                    backgroundColor: s.id === currentStaff.id ? "var(--primary-light)" : "transparent",
-                    color: s.id === currentStaff.id ? "var(--primary)" : "var(--text-main)",
-                    textAlign: "left",
-                    marginBottom: "4px"
-                  }}
-                >
-                  <img
-                    src={s.avatar}
-                    alt={s.name}
-                    style={{ width: "28px", height: "28px", borderRadius: "50%", objectFit: "cover" }}
-                  />
-                  <div>
-                    <p style={{ fontSize: "12px", fontWeight: "700" }}>{s.name}</p>
-                    <p style={{ fontSize: "10px", color: "var(--text-secondary)" }}>{s.role} • {s.id}</p>
-                  </div>
-                </button>
-              ))}
-
-              <div style={{ borderTop: "1px solid var(--border-subtle)", marginTop: "8px", paddingTop: "8px", display: "flex", flexDirection: "column", gap: "6px" }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
                 <Link
                   to="/profile"
-                  onClick={() => setShowStaffSwitcher(false)}
+                  onClick={() => setShowProfileMenu(false)}
                   style={{
                     display: "block",
                     textAlign: "center",
                     fontSize: "12px",
-                    fontWeight: "600",
+                    fontWeight: "700",
                     color: "var(--primary)",
+                    padding: "8px",
+                    borderRadius: "8px",
+                    backgroundColor: "var(--primary-light)",
                     textDecoration: "none"
                   }}
                 >
-                  View Full Staff Profile →
+                  View My Staff Profile →
                 </Link>
                 <button
                   type="button"
@@ -479,12 +451,12 @@ export default function StaffHeader({ onToggleSidebar }) {
                   }}
                   style={{
                     width: "100%",
-                    padding: "6px",
-                    borderRadius: "6px",
-                    border: "none",
+                    padding: "8px",
+                    borderRadius: "8px",
+                    border: "1px solid #fecaca",
                     backgroundColor: "#fee2e2",
                     color: "#dc2626",
-                    fontSize: "11px",
+                    fontSize: "12px",
                     fontWeight: "700",
                     cursor: "pointer"
                   }}

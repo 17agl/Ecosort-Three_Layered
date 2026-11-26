@@ -1,6 +1,6 @@
 import { Routes, Route, Navigate } from "react-router-dom";
 import StaffLayout from "./components/layout/StaffLayout";
-import { StaffProvider, useStaff } from "./context/StaffContext";
+import { useStaff } from "./context/StaffContext";
 
 // Pages
 import Dashboard from "./pages/Dashboard";
@@ -15,16 +15,31 @@ import Attendance from "./pages/Attendance";
 import Profile from "./pages/Profile";
 import StaffLogin from "./pages/Login";
 
-function ProtectedStaffRoutes() {
+function ProtectedRoute({ children }) {
   const { isAuthenticated } = useStaff();
 
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />;
   }
 
+  return children;
+}
+
+export default function App() {
   return (
     <Routes>
-      <Route element={<StaffLayout />}>
+      {/* Staff Authentication */}
+      <Route path="/login" element={<StaffLogin />} />
+
+      {/* Protected Staff Operations */}
+      <Route
+        path="/"
+        element={
+          <ProtectedRoute>
+            <StaffLayout />
+          </ProtectedRoute>
+        }
+      >
         {/* 1. My Dashboard */}
         <Route index element={<Dashboard />} />
 
@@ -55,24 +70,10 @@ function ProtectedStaffRoutes() {
 
         {/* 10. Profile */}
         <Route path="profile" element={<Profile />} />
-
-        {/* Fallback */}
-        <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
+
+      {/* Fallback */}
+      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
-  );
-}
-
-export default function App() {
-  return (
-    <StaffProvider>
-      <Routes>
-        {/* Staff Authentication */}
-        <Route path="/login" element={<StaffLogin />} />
-
-        {/* Protected Staff Operations */}
-        <Route path="/*" element={<ProtectedStaffRoutes />} />
-      </Routes>
-    </StaffProvider>
   );
 }

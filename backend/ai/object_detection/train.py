@@ -37,15 +37,15 @@ RUNS_OUTPUT = (
 
 MODEL_NAME = "yolo11n.pt"   # YOLOv11 nano — auto-downloaded on first run
 
-EPOCHS = 30          # fast run — increase to 100 later for better accuracy
+EPOCHS = 6           # balanced multi-dataset CPU training (~4 min/epoch)
 
-IMAGE_SIZE = 640
+IMAGE_SIZE = 320
 
-BATCH_SIZE = 8       # safe for most CPUs/GPUs
+BATCH_SIZE = 16
 
-PATIENCE = 10
+PATIENCE = 4
 
-WORKERS = 0
+WORKERS = 0          # Windows-optimal (avoids slow spawn per epoch)
 
 
 # ============================================================
@@ -117,6 +117,17 @@ def main():
     print("Loading pretrained YOLO model...")
 
     model = YOLO(MODEL_NAME)
+
+    # Sync best.pt to models/object_detection/best.pt after every epoch
+    run_directory = RUNS_OUTPUT / "ecosort_yolo"
+    best_model = run_directory / "weights" / "best.pt"
+    final_model = MODEL_OUTPUT / "best.pt"
+
+    def _sync_best_weights(trainer):
+        if best_model.exists():
+            shutil.copy2(best_model, final_model)
+
+    model.add_callback("on_fit_epoch_end", _sync_best_weights)
 
 
     # --------------------------------------------------------

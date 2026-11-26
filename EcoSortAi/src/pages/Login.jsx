@@ -91,19 +91,23 @@ function Login() {
         navigate("/dashboard");
       } else if (data.role === "staff") {
         // Redirect to Staff Portal on Port 5175
+        const empId = data.profile?.staff_id || data.staff?.staff_id || data.staff?.employee_id || "GNN-SWM-0001";
+        const safeName = data.user?.name || data.staff?.full_name || "Staff Member";
         const redirectUrl =
           data.redirect_url ||
-          `http://localhost:5175/login?auth_token=${data.token}&role=staff&emp_id=${encodeURIComponent(
-            data.profile?.staff_id || cleanId
-          )}&name=${encodeURIComponent(data.user?.name || "Staff")}`;
+          `http://localhost:5175/?auth_token=${data.token}&role=staff&emp_id=${encodeURIComponent(
+            empId
+          )}&name=${encodeURIComponent(safeName)}`;
         window.location.href = redirectUrl;
       } else if (data.role === "municipal_admin") {
         // Redirect to Municipal Portal on Port 5174
+        const munId = data.profile?.municipal_id || "ECO-MUN-0001";
+        const safeName = data.user?.name || "Admin";
         const redirectUrl =
           data.redirect_url ||
-          `http://localhost:5174/login?auth_token=${data.token}&role=municipal_admin&municipal_id=${encodeURIComponent(
-            data.profile?.municipal_id || "ECO-MUN-0001"
-          )}&name=${encodeURIComponent(data.user?.name || "Admin")}`;
+          `http://localhost:5174/?auth_token=${data.token}&role=municipal_admin&municipal_id=${encodeURIComponent(
+            munId
+          )}&name=${encodeURIComponent(safeName)}`;
         window.location.href = redirectUrl;
       } else {
         navigate("/dashboard");

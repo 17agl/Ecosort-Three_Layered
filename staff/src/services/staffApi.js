@@ -11,9 +11,10 @@ export const getStoredStaff = () => {
       const params = new URLSearchParams(window.location.search);
       const token = params.get("auth_token");
       const role = params.get("role");
-      if (token && role === "staff") {
+      if (token && (role === "staff" || !role)) {
+        const empId = params.get("emp_id") || params.get("staff_id") || "GNN-SWM-0001";
         const staffData = {
-          employee_id: params.get("emp_id") || "GNN-SWM-0001",
+          employee_id: empId,
           full_name: params.get("name") || "Sanitation Worker",
           role: "staff",
           token: token,
@@ -197,7 +198,10 @@ export async function apiFetchStaffList() {
     const res = await fetch(`${API_BASE_URL}/staff`, {
       signal: AbortSignal.timeout(3000)
     });
-    if (!res.ok) return null;
-    return await res.json();
-  } catch { return null; }
+    if (!res.ok) return [];
+    const data = await res.json();
+    if (Array.isArray(data)) return data;
+    if (data && Array.isArray(data.staff)) return data.staff;
+    return [];
+  } catch { return []; }
 }

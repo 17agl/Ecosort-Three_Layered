@@ -20,7 +20,7 @@ IMAGE_EXTENSIONS = {
 }
 
 
-NUMBER_OF_CLASSES = 7
+NUMBER_OF_CLASSES = 9
 
 
 def get_images(folder):
